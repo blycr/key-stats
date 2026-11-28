@@ -242,7 +242,7 @@ static void draw_sidebar(KsMainView *v, KsD2DRenderer *r, const KsThemePalette *
                      sb_rect.x + pad_x, sb_rect.y + 39.0f, num_w + 4.0f, 42.0f,
                      34.0f, KS_FONT_BOLD, pal->text_primary, KS_ALIGN_LEFT, true, true, NULL);
     ks_d2d_draw_text(r, ks_tr(lang, KS_STR_UNIT_KEYS),
-                     sb_rect.x + pad_x + num_w + 8.0f, sb_rect.y + 52.0f, 48.0f, 24.0f,
+                     sb_rect.x + pad_x + num_w + 8.0f, sb_rect.y + 58.0f, 48.0f, 20.0f,
                      12.5f, KS_FONT_REGULAR, pal->text_tertiary, KS_ALIGN_LEFT, true, true, NULL);
 
     /* Remaining height divided into Compact Top Apps (5 rows max) + Flex Top Keys */

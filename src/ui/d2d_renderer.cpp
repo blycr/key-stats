@@ -91,6 +91,7 @@ struct KsD2DRenderer {
 
     IDWriteFactory *dwrite_factory;
     wchar_t font_family[128];
+    float font_cap_ratio;
     uint8_t clip_stack[16];
     int clip_depth;
     bool in_frame;
@@ -101,6 +102,7 @@ struct KsD2DRenderer {
 static bool ensure_scene_bitmap(KsD2DRenderer *r);
 static bool ensure_blur_src_bitmap(KsD2DRenderer *r);
 static void release_size_dependent_resources(KsD2DRenderer *r);
+static float query_font_cap_ratio(IDWriteFactory *dwrite_factory, const wchar_t *family_name);
 
 static bool create_device_resources(KsD2DRenderer *r) {
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -274,6 +276,7 @@ KsD2DRenderer *ks_d2d_create(HWND hwnd) {
     r->width_px = 1120;
     r->height_px = 680;
     wcscpy(r->font_family, L"Segoe UI Variable");
+    r->font_cap_ratio = 0.72f;
 
     if (hwnd) {
         RECT rc;
@@ -291,6 +294,7 @@ KsD2DRenderer *ks_d2d_create(HWND hwnd) {
         ks_d2d_destroy(r);
         return NULL;
     }
+    r->font_cap_ratio = query_font_cap_ratio(r->dwrite_factory, r->font_family);
     return r;
 }
 
@@ -447,16 +451,48 @@ bool ks_d2d_apply_window_backdrop(HWND hwnd, bool dark_mode, bool *out_mica_acti
     return false;
 }
 
+static float query_font_cap_ratio(IDWriteFactory *dwrite_factory, const wchar_t *family_name) {
+    const float kFallbackRatio = 0.72f;
+    if (!dwrite_factory || !family_name || family_name[0] == L'\0') return kFallbackRatio;
+    IDWriteFontCollection *col = NULL;
+    if (FAILED(dwrite_factory->GetSystemFontCollection(&col, FALSE)) || !col) return kFallbackRatio;
+    UINT32 idx = 0;
+    BOOL exists = FALSE;
+    float ratio = kFallbackRatio;
+    if (SUCCEEDED(col->FindFamilyName(family_name, &idx, &exists)) && exists) {
+        IDWriteFontFamily *fam = NULL;
+        if (SUCCEEDED(col->GetFontFamily(idx, &fam)) && fam) {
+            IDWriteFont *font = NULL;
+            if (SUCCEEDED(fam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL,
+                                                    DWRITE_FONT_STRETCH_NORMAL,
+                                                    DWRITE_FONT_STYLE_NORMAL, &font)) && font) {
+                DWRITE_FONT_METRICS fm;
+                font->GetMetrics(&fm);
+                if (fm.designUnitsPerEm > 0 && fm.capHeight > 0) {
+                    float r = (float)fm.capHeight / (float)fm.designUnitsPerEm;
+                    if (r >= 0.50f && r <= 0.95f) ratio = r;
+                }
+                font->Release();
+            }
+            fam->Release();
+        }
+    }
+    col->Release();
+    return ratio;
+}
+
 void ks_d2d_set_font_family(KsD2DRenderer *r, const char *font_family_utf8) {
     if (!r) return;
     if (!font_family_utf8 || font_family_utf8[0] == '\0') {
         wcscpy(r->font_family, L"Segoe UI Variable");
+        r->font_cap_ratio = query_font_cap_ratio(r->dwrite_factory, r->font_family);
         return;
     }
     if (!ks_utf8_to_wide_buf(font_family_utf8, r->font_family,
                              (int)(sizeof(r->font_family) / sizeof(r->font_family[0])))) {
         wcscpy(r->font_family, L"Segoe UI Variable");
     }
+    r->font_cap_ratio = query_font_cap_ratio(r->dwrite_factory, r->font_family);
 }
 
 static int cmp_str_ci(const void *a, const void *b) {
@@ -926,7 +962,8 @@ static void strip_emojis_inplace(wchar_t *s) {
 void ks_d2d_draw_text(KsD2DRenderer *r, const char *utf8_text, float x, float y, float w, float h,
                       float font_size, KsFontWeight weight, KsColor color,
                       KsTextAlign h_align, bool v_center, bool ellipsis, const char *override_font_utf8) {
-    if (!r || !r->d2d_ctx || !r->solid_brush || !utf8_text || utf8_text[0] == '\0' || color.a <= 0.001f) {
+    if (!r || !r->d2d_ctx || !r->dwrite_factory || !r->solid_brush ||
+        !utf8_text || utf8_text[0] == '\0' || color.a <= 0.001f || w <= 0.5f || h <= 0.5f) {
         return;
     }
 
@@ -934,14 +971,67 @@ void ks_d2d_draw_text(KsD2DRenderer *r, const char *utf8_text, float x, float y,
     if (!wtext) return;
     strip_emojis_inplace(wtext);
 
+    /* Always lay out from top (NEAR) and optically center using font cap-height + line baseline.
+     * This eliminates downward drift caused by large OS/2 lineGap values in CJK fonts
+     * (e.g. Source Han Sans CN / 思源黑体 CN has lineGap = 0.5 em placed above ascent by DirectWrite). */
     IDWriteTextFormat *fmt = create_text_format(r, override_font_utf8, font_size, weight,
-                                                h_align, v_center, ellipsis);
+                                                h_align, false, ellipsis);
     if (fmt && wtext[0] != L'\0') {
-        r->solid_brush->SetColor(to_d2d_color(color));
         UINT32 len = (UINT32)wcslen(wtext);
-        D2D1_RECT_F rc = D2D1::RectF(x, y, x + w, y + h);
-        r->d2d_ctx->DrawText(wtext, len, fmt, &rc, r->solid_brush,
-                             D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        IDWriteTextLayout *layout = NULL;
+        if (SUCCEEDED(r->dwrite_factory->CreateTextLayout(wtext, len, fmt, w, 10000.0f, &layout)) && layout) {
+            float cap_ratio = r->font_cap_ratio;
+            if (override_font_utf8 && override_font_utf8[0] != '\0') {
+                wchar_t fam_w[128];
+                if (ks_utf8_to_wide_buf(override_font_utf8, fam_w, 128)) {
+                    cap_ratio = query_font_cap_ratio(r->dwrite_factory, fam_w);
+                }
+            }
+            float cap_h = font_size * cap_ratio;
+
+            DWRITE_TEXT_METRICS tm;
+            memset(&tm, 0, sizeof(tm));
+            layout->GetMetrics(&tm);
+
+            DWRITE_LINE_METRICS lm[8];
+            UINT32 lcnt = 0;
+            HRESULT hr_lm = layout->GetLineMetrics(lm, 8, &lcnt);
+            if (FAILED(hr_lm) && hr_lm != E_NOT_SUFFICIENT_BUFFER) {
+                lcnt = 0;
+            }
+
+            float draw_y = y;
+            if (v_center) {
+                if (lcnt > 0) {
+                    UINT32 used = (lcnt <= 8) ? lcnt : 8;
+                    float visual_top = lm[0].baseline - cap_h;
+                    float last_line_top = 0.0f;
+                    for (UINT32 i = 0; i + 1 < used; ++i) {
+                        last_line_top += lm[i].height;
+                    }
+                    float visual_bottom = last_line_top + lm[used - 1].baseline;
+                    float visual_h = visual_bottom - visual_top;
+                    if (visual_h <= h) {
+                        draw_y = y + h * 0.5f - (visual_top + visual_bottom) * 0.5f;
+                    } else {
+                        draw_y = y - visual_top;
+                    }
+                } else {
+                    draw_y = y + (h - tm.height) * 0.5f;
+                }
+            } else if (lcnt > 0) {
+                draw_y = y - (lm[0].baseline - cap_h);
+            }
+
+            r->solid_brush->SetColor(to_d2d_color(color));
+            float v_pad = ellipsis ? 2.0f : 0.0f;
+            r->d2d_ctx->PushAxisAlignedClip(D2D1::RectF(x, y - v_pad, x + w, y + h + v_pad),
+                                            D2D1_ANTIALIAS_MODE_ALIASED);
+            r->d2d_ctx->DrawTextLayout(D2D1::Point2F(x, draw_y), layout, r->solid_brush,
+                                       D2D1_DRAW_TEXT_OPTIONS_NONE);
+            r->d2d_ctx->PopAxisAlignedClip();
+            layout->Release();
+        }
     }
     if (fmt) fmt->Release();
     free(wtext);

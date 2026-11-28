@@ -756,9 +756,9 @@ void ks_settings_draw(KsSettingsModal *m, KsD2DRenderer *r, const KsThemePalette
 
         /* Soft danger tint wash at top of confirmation dialog */
         ks_d2d_fill_rounded_rect(r, dlg.x, dlg.y, dlg.w, 56.0f, 18.0f, ks_color_alpha(pal->danger, 0.14f));
-        ks_d2d_fill_circle(r, dlg.x + 30.0f, dlg.y + 32.0f, 5.0f, pal->danger);
+        ks_d2d_fill_circle(r, dlg.x + 30.0f, dlg.y + 28.0f, 5.0f, pal->danger);
         ks_d2d_draw_text(r, ks_tr(lang, KS_STR_RESET_TITLE),
-                         dlg.x + 44.0f, dlg.y + 18.0f, dlg.w - 68.0f, 28.0f,
+                         dlg.x + 44.0f, dlg.y + 14.0f, dlg.w - 68.0f, 28.0f,
                          16.0f, KS_FONT_BOLD, pal->danger, KS_ALIGN_LEFT, true, true, NULL);
 
         ks_d2d_draw_text(r, ks_tr(lang, KS_STR_RESET_CONFIRM_MSG),

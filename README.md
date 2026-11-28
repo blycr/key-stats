@@ -48,4 +48,4 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Clean -RunTests
 
 ## Releases
 
-GitHub Actions builds a stripped native `key-stats.exe` and runs all unit tests automatically on `v*` tag pushes via `.github/workflows/release.yml`.
+Releases are built, tested, and uploaded locally (`scripts\build.ps1 -Clean -RunTests` + `gh release create` / `gh release upload`) to avoid GitHub Actions queue latency. `.github/workflows/release.yml` is retained as a manual `workflow_dispatch` fallback.

@@ -1,9 +1,12 @@
 name: Build & Release
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.0.1); defaults to current ref name"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -38,7 +41,8 @@ jobs:
         id: notes
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = "${{ inputs.tag || github.ref_name }}"
+          echo "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           $file = "docs/releases/${tag}.md"
           if (Test-Path $file) {
             echo "path=$file" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -47,7 +51,7 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: "KeyStats ${{ github.ref_name }}"
+          tag_name: ${{ steps.notes.outputs.tag }}
+          name: "KeyStats ${{ steps.notes.outputs.tag }}"
           body_path: ${{ steps.notes.outputs.path }}
           files: build/bin/key-stats.exe

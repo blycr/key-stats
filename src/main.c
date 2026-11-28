@@ -569,6 +569,16 @@ static int run_snapshot_mode(const wchar_t *out_dir_w) {
     swprintf(png_path, MAX_PATH, L"%ls\\04_settings_font_dropdown.png", out_dir_w);
     ks_d2d_save_snapshot_png_w(r, png_path);
 
+    /* 5. High-lineGap CJK font (Source Han Sans CN) + Rose scheme at compact 1267x540 */
+    v.popup = KS_POPUP_NONE;
+    ks_settings_close(&v.settings, r, false);
+    ks_d2d_set_font_family(r, "\xE6\x80\x9D\xE6\xBA\x90\xE9\xBB\x91\xE4\xBD\x93 CN");
+    ks_theme_init(&v.theme, true, KS_SCHEME_ROSE, false);
+    ks_view_main_resize(&v, 1267, 540, 96.0f, false);
+    ks_view_main_render(&v);
+    swprintf(png_path, MAX_PATH, L"%ls\\05_source_han_sans_rose.png", out_dir_w);
+    ks_d2d_save_snapshot_png_w(r, png_path);
+
     ks_view_main_destroy(&v);
     ks_d2d_destroy(r);
     if (db) ks_db_close(db);
